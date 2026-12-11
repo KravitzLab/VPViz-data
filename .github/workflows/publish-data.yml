@@ -1,0 +1,109 @@
+# Copy to VPViz-data/.github/workflows/publish-data.yml.
+# Intentionally pinned to a previously validated source revision.
+name: Publish verified VPViz data
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/publish-data.yml']
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: vpviz-data-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        species: [mouse, macaque, baboon]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SPECIES: ${{ matrix.species }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: KravitzLab/VPViz
+          ref: 892a6a9f64bbf7dd3fb78f73a7ad0252a615fa5d
+          persist-credentials: false
+      - name: Download original GEO data
+        run: |
+          rm -rf "data/$SPECIES"
+          base=https://ftp.ncbi.nlm.nih.gov/geo/series/GSE277nnn/GSE277465/suppl
+          curl -fL --retry 3 "$base/GSE277465_${SPECIES}_gene_matrix.rds.gz" -o "$SPECIES.rds.gz"
+          curl -fL --retry 3 "$base/GSE277465_${SPECIES}_metadata.csv.gz" -o "$SPECIES.csv.gz"
+          gzip -t "$SPECIES.rds.gz" "$SPECIES.csv.gz"
+          sha256sum "$SPECIES.rds.gz" "$SPECIES.csv.gz" | tee source.sha256
+          if [ "$SPECIES" = mouse ]; then
+            echo 'f39664d46a6a955ce9a0fdfdb766826cfd87ad8c1ad6b056baec218bcbbdcde8  mouse.rds.gz' | sha256sum -c
+            echo '3c56156cda3346548e8d81ec48e46e4383fffbe412de59893e068a7354c54100  mouse.csv.gz' | sha256sum -c
+            gzip -dc mouse.rds.gz > mouse.inner.rds
+          fi
+      - name: Install R dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends r-base r-cran-matrix r-cran-jsonlite r-cran-irlba r-cran-uwot python3-numpy
+      - name: Convert and verify
+        run: |
+          if [ "$SPECIES" = mouse ]; then Rscript prepare_mouse.R; else Rscript prepare_primate.R "$SPECIES"; fi
+          cp source.sha256 "data/$SPECIES/source.sha256"
+          test -s "data/$SPECIES/index.json"
+          test -s "data/$SPECIES/qc.json"
+      - name: Build and verify genome-wide summaries
+        run: |
+          /usr/bin/python3 tools/prepare_discovery.py --selftest
+          /usr/bin/python3 tools/prepare_discovery.py "data/$SPECIES"
+          test -s "data/$SPECIES/discovery/index.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dataset-${{ matrix.species }}
+          path: data/
+          compression-level: 0
+  verify:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: KravitzLab/VPViz
+          ref: 892a6a9f64bbf7dd3fb78f73a7ad0252a615fa5d
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dataset-*
+          merge-multiple: true
+          path: site/data
+      - name: Verify source manifests and site size
+        run: |
+          cp index.html app.js site/
+          test "$(du -sb site | cut -f1)" -lt 1000000000
+          node --check app.js
+      - name: Install browsers
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium firefox
+      - name: Run real dataset tests
+        run: |
+          python3 -m http.server 8000 --directory site > /tmp/vpviz-http.log 2>&1 &
+          node tests/smoke.cjs
+          node tests/species.cjs
+      - name: Assemble data-only publication
+        run: |
+          rm site/app.js
+          printf '%s\n' '<!doctype html><meta charset="utf-8"><title>VPViz data</title><h1>VPViz data</h1><p>GEO GSE277465, Yang et al., Science Advances (2024). CC BY 4.0. <a href="https://kravitzlab.github.io/VPViz/">Open VPViz</a>.</p>' > site/index.html
+          printf '%s\n' '{"schema":1,"source":"GSE277465","pipeline_commit":"892a6a9f64bbf7dd3fb78f73a7ad0252a615fa5d","species":["mouse","macaque","baboon"],"nuclei":145396}' > site/data/version.json
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    needs: verify
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
