@@ -18,7 +18,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install data access dependencies
-        run: pip install abc-atlas-access anndata scipy pandas numpy h5py s3fs
+        run: pip install git+https://github.com/alleninstitute/abc_atlas_access.git anndata scipy pandas numpy h5py s3fs
       - name: Extract and round-trip validate human VP counts
         run: python -u tools/prepare_human.py
       - name: Obtain existing discovery validation
