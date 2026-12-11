@@ -1,0 +1,37 @@
+name: Stage human ventral pallidum atlas
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/stage-human.yml','tools/prepare_human.py']
+permissions:
+  contents: read
+concurrency:
+  group: vpviz-human-stage
+  cancel-in-progress: true
+jobs:
+  stage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install data access dependencies
+        run: pip install abc-atlas-access anndata scipy pandas numpy h5py s3fs
+      - name: Extract and round-trip validate human VP counts
+        run: python -u tools/prepare_human.py
+      - name: Obtain existing discovery validation
+        uses: actions/checkout@v4
+        with:
+          repository: KravitzLab/VPViz
+          ref: fbc256c3ded273392bc9beae74bf1e57e3922d61
+          path: vpviz
+          persist-credentials: false
+      - name: Verify all library totals and prepare cluster summaries
+        run: python vpviz/tools/prepare_discovery.py staging/human
+      - uses: actions/upload-artifact@v4
+        with:
+          name: human-vep-verified
+          path: staging/human
+          compression-level: 0
