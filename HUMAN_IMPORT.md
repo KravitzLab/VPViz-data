@@ -1,3 +1,7 @@
 # Human VP import (staging)
 
 Source: [Cross-species consensus atlas of the primate basal ganglia](https://pubmed.ncbi.nlm.nih.gov/41446173/), [Allen ABC Atlas](https://alleninstitute.github.io/abc_atlas_access/descriptions/HMBA-10XMultiome-BG-Cross-Species.html), CC BY-NC 4.0. The import uses the released cross-species raw aligned-gene matrix and published taxonomy/embedding. Human donors must have dissection library region label VeP; no inference of location from cell class. Unannotated nuclei are counted and reported. The normalized denominator is the aligned-gene count sum, not total whole-transcriptome UMIs. The current staging workflow does not publish or replace any existing data. Confirm exact source manifest path, QC, donor counts, dataset size, and compatibility before enabling a study selector. Avoid calling this a harmonized embedding with Yang/Fang. Marmoset dissection labels lack fine-grained ROI in the cited notebook, so marmoset is not included here.
+
+## Validated release
+
+Staging run 48870765634 succeeded: 25,455 human VeP nuclei (five donors), 16,630 genes, 52 groups, no missing annotations and all sparse counts verified. Publication uses the exact previously verified artifacts from runs 48793500243 and 48870765634, checks uncompressed site size, and runs Chromium and Firefox tests before enabling the human release marker. Original rebuild workflow is staging-only so it cannot accidentally remove the human data. Artifacts may expire; future data releases need refreshed verified artifacts or a durable archival copy.

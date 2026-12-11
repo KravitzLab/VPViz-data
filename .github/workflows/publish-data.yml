@@ -1,10 +1,8 @@
 # Copy to VPViz-data/.github/workflows/publish-data.yml.
 # Intentionally pinned to a previously validated source revision.
-name: Publish verified VPViz data
+name: Rebuild original VPViz data (staging only)
 on:
   workflow_dispatch:
-  push:
-    paths: ['.github/workflows/publish-data.yml']
 permissions:
   contents: read
   pages: write
@@ -98,12 +96,3 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
-  deploy:
-    needs: verify
-    runs-on: ubuntu-24.04
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - uses: actions/deploy-pages@v4
-        id: deployment

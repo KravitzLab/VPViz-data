@@ -1,0 +1,99 @@
+name: Publish verified human and original VP datasets
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/publish-four-species.yml']
+permissions:
+  contents: read
+  actions: read
+  pages: write
+  id-token: write
+concurrency:
+  group: vpviz-data-pages
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: KravitzLab/VPViz
+          ref: ef895d827c39e351a050cbda14d2aac0e0a2991e
+          persist-credentials: false
+      - name: Retrieve original verified datasets (no rebuild)
+        uses: actions/download-artifact@v4
+        with:
+          run-id: 48793500243
+          github-token: ${{ github.token }}
+          pattern: dataset-*
+          merge-multiple: true
+          path: site/data
+      - name: Retrieve verified Allen human VeP
+        uses: actions/download-artifact@v4
+        with:
+          run-id: 48870765634
+          github-token: ${{ github.token }}
+          name: human-vep-verified
+          path: site/data/human
+      - name: Validate all source manifests and assemble release marker
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path('site/data')
+          expected = {'mouse':(38130,25699),'macaque':(49542,19915),'baboon':(57724,22048),'human':(25455,16630)}
+          for species,(n,g) in expected.items():
+              p = root/species
+              d = json.loads((p/'index.json').read_text())
+              qc = json.loads((p/'qc.json').read_text())
+              assert d['species']==species and d['encoding']=='u16-gzip'
+              assert len(d['cells'])==len(d['totals'])==n and len(d['genes'])==g
+              assert qc['genes_roundtrip_verified']==g
+              assert len(list((p/'genes').glob('*.bin.gz')))==g
+              idx = json.loads((p/'discovery/index.json').read_text())
+              assert idx['genes']==d['genes'] and sum(c['n'] for c in idx['clusters'])==n
+              if species=='human':
+                  assert qc['study']=='HMBA' and qc['region']=='VeP'
+                  assert qc['source_release']=='releases/20261130/manifest.json'
+                  assert len(qc['donors'])==5 and sum(qc['donors'].values())==n
+                  assert len(idx['clusters'])==52
+                  assert all(c['region']=='VeP' and c['study']=='HMBA' for c in d['cells'])
+              print(species,n,g,'verified')
+          release = {'schema':1,'source':'GSE277465','pipeline_commit':'892a6a9f64bbf7dd3fb78f73a7ad0252a615fa5d','species':['mouse','macaque','baboon'],'nuclei':145396,
+                     'human':{'verified':True,'study':'HMBA','region':'VeP','nuclei':25455,'genes':16630,'donors':5,'populations':52,'source_release':'releases/20261130/manifest.json','license':'CC BY-NC 4.0','source_run':48870765634},'total_nuclei':170851}
+          (root/'version.json').write_text(json.dumps(release,separators=(',',':')))
+          PY
+          cp index.html app.js site/
+          size=$(du -sb site | cut -f1)
+          echo "Uncompressed site size: $size bytes"
+          test "$size" -lt 1000000000
+          node --check app.js
+      - name: Install browsers
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium firefox
+      - name: Verify existing datasets and human study switching before publishing
+        env:
+          VPVIZ_REQUIRE_HUMAN: '1'
+        run: |
+          python3 -m http.server 8000 --directory site > /tmp/vpviz-http.log 2>&1 &
+          node tests/smoke.cjs
+          node tests/species.cjs
+          node tests/human.cjs
+      - name: Assemble data-only publication
+        run: |
+          rm site/app.js
+          printf '%s\n' '<!doctype html><meta charset="utf-8"><title>VPViz data</title><h1>VPViz datasets</h1><p>Mouse, macaque and baboon: <a href="https://doi.org/10.1126/sciadv.adq6017">Yang and Fang et al., Science Advances (2024)</a>, GEO GSE277465, CC BY 4.0.</p><p>Human VeP: <a href="https://pubmed.ncbi.nlm.nih.gov/41446173/">Cross-species consensus atlas of the primate basal ganglia</a>, Allen HMBA, <a href="https://alleninstitute.github.io/abc_atlas_access/descriptions/HMBA-10XMultiome-BG-Cross-Species.html">source dataset</a>, CC BY-NC 4.0. Published taxonomy and embedding subset; raw aligned-gene counts converted to sparse per-gene files. Study-specific library denominators.</p><p><a href="https://kravitzlab.github.io/VPViz/">Open VPViz</a></p>' > site/index.html
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    needs: verify
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
